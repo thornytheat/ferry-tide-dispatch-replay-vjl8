@@ -1,0 +1,52 @@
+{
+  "scenario": "stow_frame_ledger_wait_window_and_tombstone",
+  "route_code": "HAIKOU_XUWEI",
+  "orders": [
+    {
+      "order_id": "STOW-LEDGER-001",
+      "stow_decision_ts": "2026-06-15T09:00:00+08:00",
+      "boarding_ts": "2026-06-15T10:00:00+08:00",
+      "frame_payload": {"berth_id": "XK-B02", "lane_count": 4, "manifest_ref": "MANIFEST-7781"},
+      "late_readings": [
+        {
+          "reading_id": "BUOY-MID-LATE-1",
+          "station_id": "BUOY-QZ-MID",
+          "measured_ts": "2026-06-15T08:52:00+08:00",
+          "received_ts": "2026-06-15T09:03:00+08:00",
+          "tide_height_m": 1.81,
+          "swell_height_m": 0.69,
+          "wind_cross_mps": 6.6,
+          "berth_surge_cm": 8.8,
+          "seq_no": 1
+        },
+        {
+          "reading_id": "BUOY-EAST-FUTURE-1",
+          "station_id": "BUOY-QZ-EAST",
+          "measured_ts": "2026-06-15T09:12:00+08:00",
+          "received_ts": "2026-06-15T09:04:00+08:00",
+          "tide_height_m": 1.77,
+          "swell_height_m": 0.64,
+          "seq_no": 1
+        }
+      ]
+    },
+    {
+      "order_id": "STOW-LEDGER-002",
+      "stow_decision_ts": "2026-06-15T09:30:00+08:00",
+      "boarding_ts": "2026-06-15T10:30:00+08:00",
+      "frame_payload": {"berth_id": "XK-B03", "lane_count": 3, "manifest_ref": "MANIFEST-7782"},
+      "revoked_reading_ids": ["BUOY-MID-LATE-1"],
+      "replay_readings": [
+        {
+          "reading_id": "BUOY-MID-LATE-1",
+          "station_id": "BUOY-QZ-MID",
+          "measured_ts": "2026-06-15T08:52:00+08:00",
+          "received_ts": "2026-06-15T09:31:00+08:00",
+          "tide_height_m": 1.81,
+          "swell_height_m": 0.69,
+          "seq_no": 1
+        }
+      ]
+    }
+  ]
+}

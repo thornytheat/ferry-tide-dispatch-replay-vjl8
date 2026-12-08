@@ -16,6 +16,7 @@ from ferry_berth_feats.roro_feat_audit.service import RoroFeatAuditService
 from ferry_berth_feats.roro_stream_guard.service import RoroStreamGuardService
 from ferry_berth_feats.stow_batch_packer.contracts import StowPackRequest
 from ferry_berth_feats.stow_batch_packer.service import StowBatchPackerService
+from ferry_berth_feats.stow_frame_ledger.service import StowFrameLedgerService
 from ferry_berth_feats.tide_welford_stat.service import TideWelfordStatService
 
 
@@ -67,6 +68,7 @@ class FerryBerthFeaturePipeline:
         self.batch_packer = StowBatchPackerService()
         self.feat_audit = RoroFeatAuditService()
         self.drift_probe = FerryDriftProbeService()
+        self.frame_ledger = StowFrameLedgerService(mux_service=self.gauge_mux)
 
         seed_cfg: dict[str, Any] | Path | None = cfg_file if cfg_file.is_file() else None
         self.contract_vault = FerryContractVaultService(
@@ -165,6 +167,73 @@ class FerryBerthFeaturePipeline:
     def upgrade_and_invalidate(self, spec: ContractUpgradeSpec) -> dict[str, Any]:
         """Upgrade contract via vault and return mutation receipt."""
         return self.contract_vault.upgrade_contract(spec).to_dict()
+
+    def release_stow_frame(
+        self,
+        order_id: str,
+        route_code: str,
+        stow_decision_ts: float | str,
+        boarding_ts: float | str,
+        frame_payload: dict[str, Any],
+        now_ts: float | str | None = None,
+        late_readings: list[dict[str, Any]] | None = None,
+        extra_observations: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Open an order, fold eligible late buoy reports, and publish one frozen frame.
+
+        Retries with the same ``order_id`` always return the originally published frame.
+        """
+        from ferry_berth_feats.stow_frame_ledger.contracts import (
+            BuoyReading,
+            StowFrameRequest,
+        )
+
+        request = StowFrameRequest.from_dict(
+            {
+                "order_id": order_id,
+                "route_code": route_code,
+                "stow_decision_ts": stow_decision_ts,
+                "boarding_ts": boarding_ts,
+                "now_ts": now_ts if now_ts is not None else stow_decision_ts,
+                "frame_payload": frame_payload,
+            }
+        )
+        if order_id not in self.frame_ledger._orders:  # noqa: SLF001 - orchestration boundary
+            self.frame_ledger.open_order(request)
+        # Idempotent ingestion: duplicate/stale readings are rejected by the registry,
+        # and published orders short-circuit inside the ledger, so retries stay safe.
+        for raw_reading in late_readings or []:
+            self.frame_ledger.ingest_late_report(order_id, BuoyReading.from_dict(raw_reading))
+        release = self.frame_ledger.publish_frame(request, extra_observations=extra_observations)
+        return release.to_dict()
+
+    def ingest_buoy_reading(self, order_id: str, reading: dict[str, Any]) -> dict[str, Any]:
+        """Attempt to fold one late buoy back-fill report into a waiting order."""
+        from ferry_berth_feats.stow_frame_ledger.contracts import BuoyReading
+
+        return self.frame_ledger.ingest_late_report(order_id, BuoyReading.from_dict(reading)).to_dict()
+
+    def revoke_buoy_reading(
+        self,
+        reading_id: str,
+        revoked_ts: float | str,
+        seq_no: int | None = None,
+        reason: str = "operator_withdrawal",
+    ) -> dict[str, Any]:
+        """Write a buoy-reading tombstone that survives any later out-of-order replay."""
+        from ferry_berth_feats.roro_stream_guard.contracts import parse_utc_epoch
+
+        return self.frame_ledger.revoke_reading(
+            reading_id=reading_id,
+            revoked_ts=parse_utc_epoch(revoked_ts),
+            seq_no=seq_no,
+            reason=reason,
+        ).to_dict()
+
+    def get_stow_frame(self, order_id: str) -> dict[str, Any] | None:
+        """Fetch the frozen, replayable frame for an order (``None`` if unpublished)."""
+        release = self.frame_ledger.get_release(order_id)
+        return None if release is None else release.to_dict()
 
     def run_demo_scenario(self) -> dict[str, Any]:
         """Run deterministic healthy cross-strait Ro-Ro feature pipeline demonstration."""

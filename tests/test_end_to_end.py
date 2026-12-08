@@ -161,6 +161,113 @@ class TestEndToEndFerryBerthFeats(unittest.TestCase):
                 srv.server_close()
                 thread.join(timeout=2)
 
+    def test_stow_frame_ledger_http_release_retry_revoke_replay_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = FerryBerthFeaturePipeline(db_path=Path(tmp) / "ledger.sqlite")
+            srv = create_berth_http_server(host="127.0.0.1", port=0, pipeline=pipe)
+            port = srv.server_address[1]
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+
+                def post(path: str, payload: dict):
+                    req = urllib.request.Request(
+                        f"{base}{path}",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=3) as resp:
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+                decision = "2026-06-15T09:00:00+08:00"
+                boarding = "2026-06-15T10:00:00+08:00"
+                late_reading = {
+                    "reading_id": "HTTP-BUOY-1",
+                    "station_id": "BUOY-QZ-MID",
+                    "measured_ts": "2026-06-15T08:55:00+08:00",
+                    "received_ts": "2026-06-15T09:02:00+08:00",
+                    "tide_height_m": 1.82,
+                    "swell_height_m": 0.7,
+                    "seq_no": 1,
+                }
+                body = {
+                    "order_id": "HTTP-ORD-1",
+                    "route_code": "HAIKOU_XUWEI",
+                    "stow_decision_ts": decision,
+                    "boarding_ts": boarding,
+                    "frame_payload": {"berth": "XK-B02", "lanes": 3},
+                    "late_readings": [late_reading],
+                }
+                status1, out1 = post("/api/v1/stow/frame/release", body)
+                self.assertEqual(status1, 200)
+                release1 = out1["data"]
+                self.assertEqual(release1["status"], "PUBLISHED")
+                self.assertIn("HTTP-BUOY-1", release1["included_reading_ids"])
+
+                # Concurrent-style retry: same request returns the identical frozen digest,
+                # and retry_count tracks publication retries only (not late-report touches).
+                status2, out2 = post("/api/v1/stow/frame/release", body)
+                self.assertEqual(status2, 200)
+                self.assertEqual(out2["data"]["frame_digest"], release1["frame_digest"])
+                self.assertEqual(out2["data"]["publication_seq"], release1["publication_seq"])
+                self.assertEqual(out2["data"]["retry_count"], 1)
+
+                # GET retrieves the frozen frame after back-fill.
+                with urllib.request.urlopen(
+                    f"{base}/api/v1/stow/frame?order_id=HTTP-ORD-1", timeout=3
+                ) as resp:
+                    fetched = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(fetched["data"]["frame_digest"], release1["frame_digest"])
+
+                # Revoke the buoy reading.
+                status3, revoke_out = post(
+                    "/api/v1/stow/reading/revoke",
+                    {
+                        "reading_id": "HTTP-BUOY-1",
+                        "revoked_ts": "2026-06-15T09:10:00+08:00",
+                        "seq_no": 2,
+                    },
+                )
+                self.assertEqual(status3, 200)
+                self.assertEqual(revoke_out["data"]["reason_code"], "BUOY_READING_REVOKED")
+
+                # Out-of-order replay of the old message cannot resurrect it.
+                status4, replay_out = post(
+                    "/api/v1/stow/reading/ingest",
+                    {"order_id": "HTTP-ORD-1", "reading": late_reading},
+                )
+                self.assertEqual(status4, 200)
+                self.assertEqual(replay_out["data"]["reason_code"], "LATE_REPORT_AFTER_WINDOW")
+
+                # A later order reflects the tombstone in tier, reasons, and risk score.
+                next_body = {
+                    "order_id": "HTTP-ORD-2",
+                    "route_code": "HAIKOU_XUWEI",
+                    "stow_decision_ts": "2026-06-15T09:20:00+08:00",
+                    "boarding_ts": "2026-06-15T10:20:00+08:00",
+                    "frame_payload": {"berth": "XK-B03"},
+                }
+                status5, out5 = post("/api/v1/stow/frame/release", next_body)
+                self.assertEqual(status5, 200)
+                release2 = out5["data"]
+                self.assertIn("HTTP-BUOY-1", release2["tombstoned_reading_ids"])
+                self.assertIn("BUOY_READING_REVOKED", release2["reason_codes"])
+                self.assertNotEqual(
+                    release2["frame_payload"]["risk_score"],
+                    release1["frame_payload"]["risk_score"],
+                )
+
+                with urllib.request.urlopen(f"{base}/api/v1/stow/ledger/stats", timeout=3) as resp:
+                    stats = json.loads(resp.read().decode("utf-8"))["data"]
+                self.assertEqual(stats["orders_total"], 2)
+                self.assertEqual(stats["readings_tombstoned"], 1)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                thread.join(timeout=2)
+
     def test_end_to_end_causal_invariance_across_full_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pipe_a = FerryBerthFeaturePipeline(db_path=Path(tmp) / "a.sqlite")

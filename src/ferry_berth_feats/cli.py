@@ -69,6 +69,16 @@ def build_parser() -> argparse.ArgumentParser:
     probe_p.add_argument("--input", default=None, help="Path to drift/calibration eval JSON")
     probe_p.add_argument("--psi-bins", type=int, default=5, help="Number of quantile bins for PSI")
 
+    ledger_p = subparsers.add_parser(
+        "stow-ledger",
+        help="Demo wait-window, idempotent frame release, buoy tombstones and replay protection",
+    )
+    ledger_p.add_argument(
+        "--input",
+        default=None,
+        help="Path to stow frame ledger scenario JSON (defaults to sample_data)",
+    )
+
     return parser
 
 
@@ -149,6 +159,66 @@ def _handle_probe(pipeline: FerryBerthFeaturePipeline, args: argparse.Namespace)
     return report.to_dict()
 
 
+def _handle_stow_ledger(pipeline: FerryBerthFeaturePipeline, args: argparse.Namespace) -> dict[str, Any]:
+    input_path = args.input or str(_project_root() / "sample_data" / "stow_frame_ledger_scenario.json")
+    doc = _load_json_file(input_path)
+    orders_out: list[dict[str, Any]] = []
+    replay_results: list[dict[str, Any]] = []
+    for order in doc.get("orders", []):
+        # Revocations declared on the order are applied before its frame is built.
+        for reading_id in order.get("revoked_reading_ids", []):
+            pipeline.revoke_buoy_reading(
+                reading_id=reading_id,
+                revoked_ts=order["stow_decision_ts"],
+                reason="scenario_withdrawal",
+            )
+        # Replays declared on the order are attempted while it is still waiting,
+        # so tombstone protection is exercised directly on the ingestion path.
+        # Open the order first so replay attempts target a real waiting order.
+        from ferry_berth_feats.stow_frame_ledger.contracts import StowFrameRequest
+
+        request = StowFrameRequest.from_dict(
+            {
+                "order_id": str(order["order_id"]),
+                "route_code": str(doc.get("route_code", order.get("route_code", "HAIKOU_XUWEI"))),
+                "stow_decision_ts": order["stow_decision_ts"],
+                "boarding_ts": order["boarding_ts"],
+                "now_ts": order["stow_decision_ts"],
+                "frame_payload": dict(order.get("frame_payload", {})),
+            }
+        )
+        pipeline.frame_ledger.open_order(request)
+        for replay in order.get("replay_readings", []):
+            replay_results.append(
+                pipeline.ingest_buoy_reading(str(order["order_id"]), replay)
+            )
+        release = pipeline.release_stow_frame(
+            order_id=str(order["order_id"]),
+            route_code=str(doc.get("route_code", order.get("route_code", "HAIKOU_XUWEI"))),
+            stow_decision_ts=order["stow_decision_ts"],
+            boarding_ts=order["boarding_ts"],
+            frame_payload=dict(order.get("frame_payload", {})),
+            late_readings=list(order.get("late_readings", [])),
+        )
+        # Idempotent retry proves the frozen frame is returned unchanged.
+        retry = pipeline.release_stow_frame(
+            order_id=str(order["order_id"]),
+            route_code=str(doc.get("route_code", order.get("route_code", "HAIKOU_XUWEI"))),
+            stow_decision_ts=order["stow_decision_ts"],
+            boarding_ts=order["boarding_ts"],
+            frame_payload=dict(order.get("frame_payload", {})),
+            late_readings=list(order.get("late_readings", [])),
+        )
+        assert retry["frame_digest"] == release["frame_digest"], "frame digest changed on retry"
+        orders_out.append(release)
+    return {
+        "scenario": doc.get("scenario", "stow_frame_ledger"),
+        "orders": orders_out,
+        "replay_results": replay_results,
+        "ledger_stats": pipeline.frame_ledger.ledger_stats(),
+    }
+
+
 def execute_cli(argv: Sequence[str] | None = None) -> tuple[int, dict[str, Any]]:
     """Execute CLI command and return (exit_code, json_payload)."""
     parser = build_parser()
@@ -169,6 +239,8 @@ def execute_cli(argv: Sequence[str] | None = None) -> tuple[int, dict[str, Any]]
             return 0, _handle_contract(pipeline, args)
         if args.command == "probe":
             return 0, _handle_probe(pipeline, args)
+        if args.command == "stow-ledger":
+            return 0, _handle_stow_ledger(pipeline, args)
         return 2, {"error_code": "UNKNOWN_COMMAND", "detail": str(args.command)}
     except ContractConflictError as exc:
         return 1, {

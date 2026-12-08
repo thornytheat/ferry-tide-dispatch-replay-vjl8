@@ -26,6 +26,7 @@
 │   ├── ferry_contract_vault/        # WAL 乐观锁契约版本库与缓存失效联动
 │   ├── roro_feat_audit/             # SHA-256 哈希链溯源与原子 JSON 导出
 │   ├── ferry_drift_probe/           # 离线 PSI/KS 漂移与校准评测探针
+│   ├── stow_frame_ledger/           # 等待窗口、晚到补报准入、幂等配载帧发布与浮标撤回墓碑
 │   ├── contract_wal_db.py           # SQLite WAL 持久化与阻塞路径降级兜底
 │   ├── pipeline.py                  # 端到端配载特征编排管线
 │   ├── cli.py                       # 结构化 JSON 命令行入口
@@ -58,6 +59,9 @@ PYTHONPATH=src python3 -m ferry_berth_feats.cli contract --action status
 
 # 运行离线 PSI/KS 漂移与校准探针
 PYTHONPATH=src python3 -m ferry_berth_feats.cli probe --input sample_data/drift_calibration_eval.json
+
+# 配载帧台账演练：等待窗口、幂等发布、撤回墓碑与乱序重放防护
+PYTHONPATH=src python3 -m ferry_berth_feats.cli stow-ledger
 ```
 
 ### 启动 HTTP 服务

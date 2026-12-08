@@ -16,6 +16,18 @@
 ### 1.2 因果时间截断契约
 - 所有时间统一解析为 UTC Epoch 秒（`float`），同时支持 `Z`、`+08:00` 及常见 ISO-8601 字符串。
 - 严格截断规则：仅保留 `event_ts <= decision_ts` 的观测行；输入载荷中携带的 `actual_departure_ts`、`boarding_delay_min`、`post_sailing_dwell_min`、`actual_ramp_clear_ts` 等未来结果列在特征抽取前一律剥离并计入 `stripped_leak_fields`。
+- 浮标读数双时钟约定：`measured_ts` 为物理采样时刻（因果时钟），`received_ts` 为网关到达时刻（摄入时钟）。晚到补报的 `received_ts` 很新但 `measured_ts` 较旧；凡 `measured_ts > stow_decision_ts` 的读数一律不得进入水文统计或风险分，仅登记为 `FUTURE_MEASUREMENT_EXCLUDED` 排除项。
+
+### 1.3 配载帧发布等待窗口与幂等契约
+- 等待窗口由离装船的剩余时间 `boarding_ts - now_ts` 纯函数决定，四档策略：
+  - `NO_WAIT`（剩余 <= `skip_wait_threshold_sec`，默认 120s）：不等待任何补报，立即发帧保装船；
+  - `SHORT_WAIT`（<= `soft_wait_threshold_sec`，默认 600s）：仅等待 `soft_grace_sec`（默认 90s）短宽限；
+  - `BOARDED_DEADLINE`（<= `deadline_wait_threshold_sec`，默认 1800s）：等待至 `boarding_ts - boarding_safety_margin_sec`（默认预留 180s）；
+  - `FULL_WINDOW`（剩余更充裕）：等待 `max_wait_window_sec`（默认 900s）封顶窗口。
+- 任意策略的 `wait_deadline_ts` 都不得越过装船安全边界 `boarding_ts - boarding_safety_margin_sec`。
+- 补报只有同时满足 `received_ts <= wait_deadline_ts` 且 `measured_ts <= stow_decision_ts` 才能纳入本单；窗口外补报返回 `LATE_REPORT_AFTER_WINDOW`，不改变已发布帧。
+- 同一 `order_id` 的并发/重复发布只产生一帧：帧体经规范化 SHA-256 计算 `frame_digest` 后冻结，重试返回同一摘要与同一 `publication_seq`，仅累加 `retry_count`；带不同 `stow_decision_ts/boarding_ts` 的冲突重放返回 409。
+- 浮标读数撤回写入墓碑（`TOMBSTONE`）并记录最高 `seq_no`：后续配载的风险分、兜底层级与降级原因必须反映撤回；同序号或更旧序号的乱序重放返回 `TOMBSTONE_REVIVAL_BLOCKED` / `STALE_REPLAY_IGNORED`，读数永不复活。未知名先撤回时同样预置墓碑，阻断其后首次到达。
 
 ## 2. 核心数学公式与数值容限
 
@@ -57,3 +69,10 @@ $$z(x) = \frac{x - \mu}{\sqrt{\sigma^2 + \varepsilon}}, \quad \varepsilon = 10^{
 | `STALE_CONTRACT_VERSION` | `ferry_contract_vault` | 契约升版/回滚 `expected_version` 过期，乐观锁拒绝 |
 | `UNWRITABLE_DB_FALLBACK` | `contract_wal_db` | 指定数据库路径不可写，已切换运行时兜底库 |
 | `EMPTY_SLICE` / `ALL_NEGATIVE_BUCKET` | `ferry_drift_probe` | 评估切片为空或无正例样本，已安全跳过除零计算 |
+| `LATE_REPORT_ACCEPTED` | `stow_frame_ledger` | 晚到浮标补报在等待窗口内且测量时间合规，已纳入本单 |
+| `LATE_REPORT_AFTER_WINDOW` | `stow_frame_ledger` | 补报到达晚于本单等待截止时刻，未纳入且不改变已发帧 |
+| `FUTURE_MEASUREMENT_EXCLUDED` | `stow_frame_ledger` | 读数测量时间晚于配载时点，禁止进入水文统计与风险分 |
+| `LATE_REPORT_DUPLICATE` | `stow_frame_ledger` | 同序号重复报文，保留既有活动读数或撤回状态 |
+| `STALE_REPLAY_IGNORED` | `stow_frame_ledger` | 旧序号乱序重放，低于当前活动序号被忽略 |
+| `TOMBSTONE_REVIVAL_BLOCKED` | `stow_frame_ledger` | 读数已撤回，任何重放均不能复活该读数 |
+| `BUOY_READING_REVOKED` | `stow_frame_ledger` | 浮标读数撤回墓碑已影响后续配载的兜底与风险分 |

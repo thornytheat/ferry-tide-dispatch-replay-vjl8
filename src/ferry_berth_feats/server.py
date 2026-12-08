@@ -14,6 +14,7 @@ from ferry_berth_feats.draft_schema_bridge.contracts import DerivedGraphCycleErr
 from ferry_berth_feats.ferry_contract_vault.contracts import ContractUpgradeSpec
 from ferry_berth_feats.pipeline import FerryBerthFeaturePipeline
 from ferry_berth_feats.stow_batch_packer.contracts import StowPackRequest
+from ferry_berth_feats.stow_frame_ledger.contracts import FrameReplayError
 
 ROUTE_MANIFEST: list[dict[str, str]] = [
     {"method": "GET", "path": "/healthz", "summary": "Liveness and active contract fingerprint"},
@@ -30,6 +31,11 @@ ROUTE_MANIFEST: list[dict[str, str]] = [
     {"method": "POST", "path": "/api/v1/contract/rollback", "summary": "WAL optimistic contract rollback & cache purge"},
     {"method": "POST", "path": "/api/v1/audit/export", "summary": "Atomic fsync + os.replace audit JSON export"},
     {"method": "POST", "path": "/api/v1/probe/drift", "summary": "Offline PSI/KS drift & calibration probe"},
+    {"method": "POST", "path": "/api/v1/stow/frame/release", "summary": "Idempotent immutable stowage frame release with wait window"},
+    {"method": "GET", "path": "/api/v1/stow/frame", "summary": "Fetch the frozen replayable frame of an order"},
+    {"method": "POST", "path": "/api/v1/stow/reading/ingest", "summary": "Fold a late buoy back-fill report into a waiting order"},
+    {"method": "POST", "path": "/api/v1/stow/reading/revoke", "summary": "Tombstone a buoy reading against out-of-order replay"},
+    {"method": "GET", "path": "/api/v1/stow/ledger/stats", "summary": "Frame ledger order/reading/tombstone counters"},
 ]
 
 
@@ -149,15 +155,52 @@ def create_berth_http_server(
                     )
                     return
 
+                if path == "/api/v1/stow/frame":
+                    order_id = self._query_param("order_id")
+                    if not order_id:
+                        raise FerryApiBadRequest("Requires query parameter 'order_id'")
+                    release = engine.get_stow_frame(order_id)
+                    if release is None:
+                        self._send_envelope(
+                            HTTPStatus.NOT_FOUND,
+                            {
+                                "ok": False,
+                                "error_code": "FRAME_NOT_FOUND",
+                                "detail": f"No published frame for order: {order_id}",
+                            },
+                        )
+                        return
+                    self._send_envelope(HTTPStatus.OK, {"ok": True, "data": release})
+                    return
+
+                if path == "/api/v1/stow/ledger/stats":
+                    self._send_envelope(
+                        HTTPStatus.OK,
+                        {"ok": True, "data": engine.frame_ledger.ledger_stats()},
+                    )
+                    return
+
                 self._send_envelope(
                     HTTPStatus.NOT_FOUND,
                     {"ok": False, "error_code": "ROUTE_NOT_FOUND", "detail": f"Unknown path: {path}"},
+                )
+            except (FerryApiBadRequest, ValueError, TypeError) as exc:
+                self._send_envelope(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error_code": "BAD_REQUEST", "detail": str(exc)},
                 )
             except Exception as exc:
                 self._send_envelope(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     {"ok": False, "error_code": "INTERNAL_ERROR", "detail": str(exc)},
                 )
+
+        def _query_param(self, key: str) -> str | None:
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            from urllib.parse import parse_qs
+
+            values = parse_qs(query).get(key)
+            return values[0] if values else None
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
@@ -337,6 +380,47 @@ def create_berth_http_server(
                     self._send_envelope(HTTPStatus.OK, {"ok": True, "data": rep.to_dict()})
                     return
 
+                if path == "/api/v1/stow/frame/release":
+                    required = ("order_id", "route_code", "stow_decision_ts", "boarding_ts", "frame_payload")
+                    missing = [key for key in required if key not in body]
+                    if missing:
+                        raise FerryApiBadRequest(f"Missing required fields: {', '.join(missing)}")
+                    release = engine.release_stow_frame(
+                        order_id=str(body["order_id"]),
+                        route_code=str(body["route_code"]),
+                        stow_decision_ts=body["stow_decision_ts"],
+                        boarding_ts=body["boarding_ts"],
+                        frame_payload=dict(body["frame_payload"]),
+                        now_ts=body.get("now_ts"),
+                        late_readings=list(body.get("late_readings", [])),
+                        extra_observations=list(body.get("extra_observations", [])),
+                    )
+                    self._send_envelope(HTTPStatus.OK, {"ok": True, "data": release})
+                    return
+
+                if path == "/api/v1/stow/reading/ingest":
+                    order_id = body.get("order_id")
+                    reading = body.get("reading")
+                    if not order_id or not isinstance(reading, dict):
+                        raise FerryApiBadRequest("Requires 'order_id' and object 'reading'")
+                    result = engine.ingest_buoy_reading(str(order_id), reading)
+                    self._send_envelope(HTTPStatus.OK, {"ok": True, "data": result})
+                    return
+
+                if path == "/api/v1/stow/reading/revoke":
+                    reading_id = body.get("reading_id")
+                    revoked_ts = body.get("revoked_ts")
+                    if not reading_id or revoked_ts is None:
+                        raise FerryApiBadRequest("Requires 'reading_id' and 'revoked_ts'")
+                    receipt = engine.revoke_buoy_reading(
+                        reading_id=str(reading_id),
+                        revoked_ts=revoked_ts,
+                        seq_no=body.get("seq_no"),
+                        reason=str(body.get("reason", "operator_withdrawal")),
+                    )
+                    self._send_envelope(HTTPStatus.OK, {"ok": True, "data": receipt})
+                    return
+
                 self._send_envelope(
                     HTTPStatus.NOT_FOUND,
                     {"ok": False, "error_code": "ROUTE_NOT_FOUND", "detail": f"Unknown path: {path}"},
@@ -359,6 +443,16 @@ def create_berth_http_server(
                         "ok": False,
                         "error_code": "DERIVED_GRAPH_CYCLE",
                         "cycle_path": exc.cycle_path,
+                        "detail": str(exc),
+                    },
+                )
+            except FrameReplayError as exc:
+                self._send_envelope(
+                    HTTPStatus.CONFLICT,
+                    {
+                        "ok": False,
+                        "error_code": "STOW_FRAME_REPLAY_CONFLICT",
+                        "order_id": exc.order_id,
                         "detail": str(exc),
                     },
                 )

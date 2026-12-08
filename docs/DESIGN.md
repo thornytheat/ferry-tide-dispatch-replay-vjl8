@@ -16,6 +16,7 @@
 | `ferry_contract_vault` | SQLite WAL `BEGIN IMMEDIATE` 乐观锁契约升版/回滚与下游缓存失效 | `POST /api/v1/contract/upgrade` / `CLI contract` | `src/ferry_berth_feats/ferry_contract_vault/service.py` | `tests/test_ferry_contract_vault.py` |
 | `roro_feat_audit` | SHA-256 哈希链特征溯源台账与临时文件 `fsync + os.replace` 原子导出 | `GET /api/v1/audit/chain` / `POST /api/v1/audit/export` | `src/ferry_berth_feats/roro_feat_audit/service.py` | `tests/test_roro_feat_audit.py` |
 | `ferry_drift_probe` | 离线 PSI/KS 特征漂移、校准 ECE 与空分片/全负桶安全评测 | `POST /api/v1/probe/drift` / `CLI probe` | `src/ferry_berth_feats/ferry_drift_probe/service.py` | `tests/test_ferry_drift_probe.py` |
+| `stow_frame_ledger` | 等待窗口决策、晚到浮标补报因果准入、幂等不可变配载帧发布与读数撤回墓碑/乱序重放防护 | `POST /api/v1/stow/frame/release` / `GET /api/v1/stow/frame` / `POST /api/v1/stow/reading/ingest` / `POST /api/v1/stow/reading/revoke` | `src/ferry_berth_feats/stow_frame_ledger/service.py` | `tests/test_stow_frame_ledger.py` |
 
 ## 3. 关键边界条件与防错设计
 | 边界场景 | 潜在风险 | 本项目设计策略 | 代码实现 | 验证测试 |
@@ -28,12 +29,19 @@
 | 契约并发升版碰撞与不可写路径 | 过期版本号覆盖当前生效契约，或只读/阻塞路径导致 SQLite 直接崩溃 | WAL `BEGIN IMMEDIATE` 校验 `expected_version` 拒绝陈旧提交；阻塞父路径自动回退运行时兜底库 | `src/ferry_berth_feats/contract_wal_db.py` | `tests/test_ferry_contract_vault.py::TestFerryContractVault::test_stale_version_rejected_and_unwritable_fallback` |
 | 契约变更后陈旧特征缓存继续命中 | 吃水单位或分箱阈值升版后，桥接、潮位路由或审计摘要仍返回旧缓存结果 | 契约升版与回滚同步生成新 `config_hash` 并主动失效下游三处缓存 | `src/ferry_berth_feats/ferry_contract_vault/service.py` | `tests/test_ferry_contract_vault.py::TestFerryContractVault::test_upgrade_rollback_invalidates_downstream_caches` |
 | 离线评估空分片或全负样本分桶 | 空切片或全负例分桶触发 `0/0` 异常导致批量评估中断 | 显式区分空切片、全负桶与单类退化状态码，稳定返回非零防护指标 | `src/ferry_berth_feats/ferry_drift_probe/service.py` | `tests/test_ferry_drift_probe.py::TestFerryDriftProbe::test_empty_slice_and_all_negative_bucket_safe` |
+| 主站断流时补报等待与装船时刻冲突 | 按时发帧漏掉晚到浮标读数，死等补报又延误装船 | 以离装船剩余时间的四档纯函数策略计算绝对等待截止时刻，并强制预留装船安全余量 | `src/ferry_berth_feats/stow_frame_ledger/service.py` | `tests/test_stow_frame_ledger.py::TestWaitWindowPolicy` |
+| 晚到读数测量时间穿越配载时点 | 补报携带 `measured_ts > stow_decision_ts` 的未来读数污染水文统计与风险分 | 双时钟（测量/到达）独立判定：窗口门控管到达时刻，因果门控管测量时刻，未来测量仅登记排除项 | `src/ferry_berth_feats/stow_frame_ledger/service.py` | `tests/test_stow_frame_ledger.py::TestCausalReadingExclusion::test_future_measured_reading_never_enters_statistics_or_risk` |
+| 同配载单并发重试重复发帧 | 多线程/客户端重试产生多份不一致帧，下游无法按原样复核 | 单把 `RLock` 保护的发布状态机 + 规范化帧摘要冻结，重试仅累加 `retry_count` 不消耗新发布序号 | `src/ferry_berth_feats/stow_frame_ledger/service.py` | `tests/test_stow_frame_ledger.py::TestIdempotentFramePublication::test_concurrent_retries_publish_exactly_once` |
+| 浮标读数撤回与旧报文乱序重放 | 撤回后旧报文重放复活读数，或撤回不反映到后续配载风险分与降级原因 | 单调序号墓碑记录最高水位，撤回永久压制同序号/旧序号重放，后续配载排除墓碑读数并附加 `BUOY_READING_REVOKED` | `src/ferry_berth_feats/stow_frame_ledger/service.py` | `tests/test_stow_frame_ledger.py::TestTombstoneAndReplay` |
 
 ## 4. 核心一致性与工程不变式
 - **因果单调与前向不可知**：固定 `decision_ts` 下的车辆配载特征张量仅依赖 `event_ts <= decision_ts` 的记录，任何 `event_ts > decision_ts` 的新增、篡改或删改均不改变历史特征输出。
 - **契约版本与配置哈希绑定**：每次契约升版或回滚都会推进单调整数版本号并计算新的 16 位 SHA-256 `config_hash`，所有带缓存的子系统必须以 `(contract_version, config_hash)` 作为缓存键并在变更时整表清空。
 - **批不变性与特征值守恒**：单个配载请求的打包输出与混合长度 `batch=8`（含任意极端补齐值且 `valid_mask=0`）中对应槽位的特征向量在浮点误差 `< 1e-9` 内一致。
 - **溯源链防篡改连续性**：审计台账每条记录的 `prev_hash` 严格等于前序记录 `entry_hash`，并支持通过临时文件落盘、`fsync` 刷盘与 `os.replace` 原子替换导出。
+- **配载帧发布幂等与可复核性**：同一 `order_id` 在任意并发重试下只发布一次，冻结后的 `frame_digest`、帧体与 `publication_seq` 永久不变；发布后的补报只登记供后续配载使用，绝不改写已发帧，`GET` 始终取回同一帧。
+- **等待窗口装船安全边界**：等待截止时刻是离装船剩余时间的确定性纯函数，任何策略下 `wait_deadline_ts <= boarding_ts - boarding_safety_margin_sec`（`NO_WAIT` 时截止时刻等于当前时刻）。
+- **墓碑单调与重放不可复活**：读数状态仅允许沿 `ACTIVE -> TOMBSTONE` 单向迁移并维护最高 `seq_no`；同序号重复与更旧序号重放均不能覆盖墓碑，未知名先撤回同样阻断其后到达。
 
 ## 5. 当前范围与运行边界
 - 纯 Python 3.11 标准库离线自足运行，不依赖第三方包、外网遥测或分布式消息队列。
