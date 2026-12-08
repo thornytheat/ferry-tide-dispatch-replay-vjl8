@@ -1,0 +1,67 @@
+{
+  "routes": {
+    "HAIKOU_XUWEI": {
+      "route_name": "海口秀英-徐闻海安客滚干线",
+      "apron_elev_m": 4.25,
+      "chart_depth_m": 7.9,
+      "primary_gauge_id": "TG-HKX-01",
+      "corridor_buoy_ids": ["BUOY-QZ-EAST", "BUOY-QZ-MID"],
+      "corridor_buoy_offset_m": {
+        "BUOY-QZ-EAST": -0.08,
+        "BUOY-QZ-MID": 0.05
+      },
+      "historical_tide_baseline_m": 1.68,
+      "historical_swell_baseline_m": 0.62,
+      "historical_tide_std_m": 0.42,
+      "historical_swell_std_m": 0.24,
+      "max_stale_minutes": 18
+    },
+    "XINHAIGANG_HAIAN": {
+      "route_name": "新海港-海安新港快速通道",
+      "apron_elev_m": 4.1,
+      "chart_depth_m": 7.6,
+      "primary_gauge_id": "TG-XHG-02",
+      "corridor_buoy_ids": ["BUOY-QZ-WEST", "BUOY-QZ-MID"],
+      "corridor_buoy_offset_m": {
+        "BUOY-QZ-WEST": 0.04,
+        "BUOY-QZ-MID": -0.03
+      },
+      "historical_tide_baseline_m": 1.54,
+      "historical_swell_baseline_m": 0.58,
+      "historical_tide_std_m": 0.39,
+      "historical_swell_std_m": 0.21,
+      "max_stale_minutes": 15
+    },
+    "YANTAI_DALIAN": {
+      "route_name": "烟台-大连渤海湾客滚干线",
+      "apron_elev_m": 4.6,
+      "chart_depth_m": 8.8,
+      "primary_gauge_id": "TG-YDL-01",
+      "corridor_buoy_ids": ["BUOY-BH-SOUTH", "BUOY-BH-STRAIT"],
+      "corridor_buoy_offset_m": {
+        "BUOY-BH-SOUTH": -0.11,
+        "BUOY-BH-STRAIT": 0.07
+      },
+      "historical_tide_baseline_m": 2.05,
+      "historical_swell_baseline_m": 0.85,
+      "historical_tide_std_m": 0.51,
+      "historical_swell_std_m": 0.31,
+      "max_stale_minutes": 20
+    },
+    "PINGTAN_NORTH": {
+      "route_name": "平潭北港海峡滚装泊位",
+      "apron_elev_m": 4.9,
+      "chart_depth_m": 9.1,
+      "primary_gauge_id": "TG-PTN-01",
+      "corridor_buoy_ids": ["BUOY-TW-NORTH"],
+      "corridor_buoy_offset_m": {
+        "BUOY-TW-NORTH": -0.06
+      },
+      "historical_tide_baseline_m": 2.42,
+      "historical_swell_baseline_m": 0.94,
+      "historical_tide_std_m": 0.64,
+      "historical_swell_std_m": 0.35,
+      "max_stale_minutes": 12
+    }
+  }
+}

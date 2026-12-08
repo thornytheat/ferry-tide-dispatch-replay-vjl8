@@ -1,0 +1,33 @@
+{
+  "route_code": "HAIKOU_XUWEI",
+  "observations": [
+    {
+      "station_id": "TG-HKX-01",
+      "status": "OFFLINE",
+      "age_minutes": 42.0,
+      "tide_height_m": null,
+      "swell_height_m": null
+    },
+    {
+      "station_id": "BUOY-QZ-EAST",
+      "status": "ONLINE",
+      "age_minutes": 34.0,
+      "tide_height_m": 1.85,
+      "swell_height_m": 0.72
+    },
+    {
+      "station_id": "BUOY-QZ-MID",
+      "status": "ONLINE",
+      "age_minutes": 4.5,
+      "tide_height_m": 1.79,
+      "swell_height_m": 0.68,
+      "wind_cross_mps": 6.8,
+      "berth_surge_cm": 9.0
+    }
+  ],
+  "telemetry_history": [
+    {"sample_id": "T1", "tide_height_m": 100001.72, "swell_height_m": 0.62, "wind_cross_mps": 6.1, "berth_surge_cm": 8.5},
+    {"sample_id": "T2", "tide_height_m": 100001.75, "swell_height_m": 0.65, "wind_cross_mps": 6.3, "berth_surge_cm": 8.5},
+    {"sample_id": "T3", "tide_height_m": 100001.79, "swell_height_m": 0.68, "wind_cross_mps": 6.8, "berth_surge_cm": 8.5}
+  ]
+}

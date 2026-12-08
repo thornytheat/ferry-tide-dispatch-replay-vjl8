@@ -1,0 +1,54 @@
+{
+  "route_code": "HAIKOU_XUWEI",
+  "decision_ts": "2026-06-15T09:00:00+08:00",
+  "rows": [
+    {
+      "\ufeffvehicle_id": "QIONG-A10234",
+      "route_code": "HAIKOU_XUWEI",
+      "berth_id": "XK-B01",
+      "event_ts": "2026-06-15T08:12:00+08:00",
+      "schema_gen": "v1",
+      "draft_ft": "１５.４ft",
+      "gross_weight_kg": "29,400 kg",
+      "axle_count": "3",
+      "apron_delta_cm": "58",
+      "historical_delay_prior_min": "4.5",
+      "boarding_delay_min": 28.0,
+      "actual_departure_ts": "2026-06-15T10:14:00+08:00"
+    },
+    {
+      "vehicle_id": "YUE-G77812",
+      "route_code": "HAIKOU_XUWEI",
+      "berth_id": "XK-B01",
+      "event_ts": "2026-06-15T00:40:00Z",
+      "schema_gen": "v2",
+      "draft_m": 4.92,
+      "axle_load_kg": 12400,
+      "ramp_grade_pct": 5.2,
+      "historical_delay_prior_min": "N/A",
+      "post_sailing_dwell_min": 41.0
+    },
+    {
+      "vehicle_id": "QIONG-C33901",
+      "route_code": "HAIKOU_XUWEI",
+      "berth_id": "XK-B01",
+      "event_ts": "2026-06-15T08:55:00+08:00",
+      "schema_gen": "v3",
+      "vessel_draft_m": 5.05,
+      "axle_load_ton": 13.8,
+      "ramp_slope_deg": 4.4,
+      "historical_delay_prior_min": 6.1
+    },
+    {
+      "vehicle_id": "FUTURE-GHOST-901",
+      "route_code": "HAIKOU_XUWEI",
+      "berth_id": "XK-B01",
+      "event_ts": "2026-06-15T09:18:00+08:00",
+      "schema_gen": "v3",
+      "vessel_draft_m": 6.4,
+      "axle_load_ton": 18.2,
+      "ramp_slope_deg": 6.9,
+      "boarding_delay_min": 95.0
+    }
+  ]
+}

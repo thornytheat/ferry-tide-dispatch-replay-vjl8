@@ -1,0 +1,25 @@
+services:
+  ferry-berth-feats:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "20017:8000"
+    environment:
+      FERRY_HOST: "0.0.0.0"
+      FERRY_PORT: "8000"
+      FERRY_DB_PATH: "/app/runtime/ferry_contracts.sqlite"
+      FERRY_CONFIG_PATH: "/app/configs/ferry_contract.json"
+      FERRY_BASELINES_PATH: "/app/configs/berth_baselines_seed.json"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).read()",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

@@ -1,0 +1,28 @@
+{
+  "contract_version": 3,
+  "version_tag": "v3.2-strait-spring",
+  "draft_unit": "m",
+  "max_draft_m": 6.8,
+  "min_under_keel_clearance_m": 0.95,
+  "axle_load_limit_ton": 18.5,
+  "ramp_angle_limit_deg": 7.5,
+  "binning_edges": {
+    "draft_utilization": [0.4, 0.6, 0.75, 0.88, 0.95],
+    "tide_height_m": [-0.5, 0.5, 1.5, 2.5, 3.5],
+    "axle_ratio": [0.3, 0.55, 0.75, 0.9, 1.0]
+  },
+  "derived_feature_graph": {
+    "ukc_margin_m": ["tide_height_m", "vessel_draft_m"],
+    "ramp_slope_deg": ["tide_height_m", "berth_apron_elev_m"],
+    "effective_clearance_ratio": ["ukc_margin_m", "vessel_draft_m"],
+    "stow_stress_index": ["axle_load_ratio", "ramp_slope_deg", "effective_clearance_ratio"]
+  },
+  "temperature": 1.35,
+  "ood_energy_threshold": 6.5,
+  "active_route_codes": [
+    "HAIKOU_XUWEI",
+    "XINHAIGANG_HAIAN",
+    "YANTAI_DALIAN",
+    "PINGTAN_NORTH"
+  ]
+}

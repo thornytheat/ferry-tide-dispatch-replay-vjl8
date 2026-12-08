@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ferry_berth_feats"
+version = "0.3.0"
+description = "Cross-strait Ro-Ro ferry stowage recommendation feature versioning, causal cutoff, and tide-gauge fallback engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+ferry-berth-feats = "ferry_berth_feats.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
